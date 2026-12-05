@@ -1,0 +1,10 @@
+# TODO: implement application deployment pipeline
+#
+# This workflow should handle deploying changes to app/ independently
+# from infrastructure changes (terraform.yml).
+#
+# Trigger: changes to app/** on merge to main
+# Expected steps:
+#   1. ???
+#   2. ???
+#   3. ???

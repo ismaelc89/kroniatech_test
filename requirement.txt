@@ -1,0 +1,69 @@
+## Overview
+
+You will receive a small Git repository (~150 lines of Terraform) for a basic web application.
+The repo is **deliberately flawed**. Your job is to make it safe to ship to production.
+
+You might not have time to fix everything — **that is intentional**.
+How you prioritize and how you explain your decisions tells us more than how many things you finish.
+
+---
+
+## What the repo contains
+
+- VPC, ALB, EC2 Auto Scaling Group, RDS, S3 bucket, IAM role
+- An empty `.github/workflows/` folder
+
+---
+
+## Tools available
+
+- `terraform fmt`, `terraform validate`, `terraform plan`
+- `tflint` or `checkov` for static analysis
+- **AI tools are allowed and encouraged** (Copilot, ChatGPT, Claude, etc.)
+  - Share the interactions live
+
+---
+
+
+## Agenda
+
+| Time | What you will do |
+|---|---|
+|  | Read this guide, ask setup questions |
+|  | **Part 1** — Review and fix the Terraform |
+|  | **Part 2** — Write a CI/CD pipeline |
+|  | **Part 3** — Troubleshoot an incident |
+|  | **Debrief** — open conversation |
+
+---
+
+## Part 1 · Review and Fix the Terraform
+
+Go through the repo and find issues. Fix what you consider most critical first.
+
+**As you work, think out loud:**
+- What did you find?
+- Why is it a problem?
+- What are you fixing first and why?
+
+---
+
+## Part 2 · Build the CI/CD Pipeline
+
+Write a **GitHub Actions** workflow file for this repo that does the following:
+
+1. On every **pull request**:
+   - Run `terraform fmt --check`
+   - Run `terraform validate`
+   - Run a linter (`tflint`) and a security scan (`checkov`)
+   - Post the `terraform plan` output as a comment on the PR
+
+2. On **merge to main**:
+   - Require a **manual approval** before applying
+   - Run `terraform apply`
+
+3. **Authentication to AWS:**
+   - Use **OIDC** — do not store AWS access keys as GitHub secrets
+
+**Follow-up question you will be asked:**
+> *"How would you extend this pipeline to handle dev, staging and production?"*

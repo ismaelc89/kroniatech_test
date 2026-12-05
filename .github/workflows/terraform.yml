@@ -1,0 +1,217 @@
+name: Terraform PR checks
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.0
+
+      - name: Initialize Terraform without a backend
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive
+
+      - name: Validate Terraform
+        run: terraform validate -no-color
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@v4
+
+      - name: Run TFLint
+        run: tflint --recursive
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@v12
+        continue-on-error: true
+        with:
+          directory: .
+          framework: terraform
+
+  plan:
+    name: Create stateless plan preview
+    if: github.event_name == 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.0
+
+      - name: Initialize Terraform without a backend
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Disable AWS API checks for the stateless preview
+        run: |
+          cat > ci_plan_override_override.tf <<'EOF'
+          provider "aws" {
+            skip_credentials_validation = true
+            skip_requesting_account_id  = true
+            skip_metadata_api_check     = true
+          }
+          EOF
+
+      - name: Generate stateless plan preview
+        env:
+          AWS_ACCESS_KEY_ID: ci-placeholder
+          AWS_SECRET_ACCESS_KEY: ci-placeholder
+          AWS_EC2_METADATA_DISABLED: "true"
+          AWS_REGION: us-east-1
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          set +e
+          certificate_arn=arn:aws:acm:us-east-1:000000000000:certificate
+          certificate_arn="${certificate_arn}/00000000-0000-0000-0000-000000000000"
+          terraform plan \
+            -no-color \
+            -input=false \
+            -lock=false \
+            -refresh=false \
+            -var="certificate_arn=${certificate_arn}" \
+            > plan.txt 2>&1
+          plan_status=$?
+          printf '%s\n' "$plan_status" > plan-exit-code.txt
+          exit "$plan_status"
+
+      - name: Upload plan output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: |
+            plan.txt
+            plan-exit-code.txt
+          if-no-files-found: warn
+          retention-days: 1
+
+  comment:
+    name: Comment plan preview on pull request
+    if: always() && github.event_name == 'pull_request'
+    needs:
+      - validate
+      - plan
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Download plan output
+        if: needs.plan.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan
+          path: plan-output
+
+      - name: Create or update plan comment
+        uses: actions/github-script@v7
+        env:
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan-preview -->';
+            const planPath = 'plan-output/plan.txt';
+            const exitCodePath = 'plan-output/plan-exit-code.txt';
+            let output;
+
+            if (fs.existsSync(planPath)) {
+              output = fs.readFileSync(planPath, 'utf8');
+              if (fs.existsSync(exitCodePath)) {
+                const exitCode = fs.readFileSync(exitCodePath, 'utf8').trim();
+                output = `terraform plan exit code: ${exitCode}\n\n${output}`;
+              }
+            } else {
+              output = [
+                'Plan output is unavailable.',
+                `Validation job: ${process.env.VALIDATION_RESULT};`,
+                `plan job: ${process.env.PLAN_RESULT}.`,
+              ].join(' ');
+            }
+
+            const maxOutputLength = 40000;
+            if (output.length > maxOutputLength) {
+              output = [
+                output.slice(0, maxOutputLength),
+                '',
+                '[Plan output truncated.]',
+              ].join('\n');
+            }
+
+            const escapedOutput = output
+              .replaceAll('&', '&amp;')
+              .replaceAll('<', '&lt;')
+              .replaceAll('>', '&gt;');
+            const body = [
+              marker,
+              '## Terraform plan preview',
+              '',
+              '> **Stateless preview only:**',
+              '> no backend or saved state; refresh is disabled.',
+              '> This does not reflect deployed resources or drift;',
+              '> resources may appear as new on every PR.',
+              '',
+              '<details><summary>Plan output (' +
+                `validation: ${process.env.VALIDATION_RESULT}; ` +
+                `plan: ${process.env.PLAN_RESULT})</summary>`,
+              '',
+              '<pre><code>',
+              escapedOutput,
+              '</code></pre>',
+              '</details>',
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number, per_page: 100 },
+            );
+            const existingComment = comments.find(
+              (comment) =>
+                comment.user?.type === 'Bot' && comment.body?.includes(marker),
+            );
+
+            if (existingComment) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existingComment.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
