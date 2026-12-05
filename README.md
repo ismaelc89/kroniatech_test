@@ -13,7 +13,7 @@ Terraform configuration for a small FastAPI application behind an AWS Applicatio
 
 ## Changes made during the security review
 
-- Removed hard-coded AWS access keys from the provider configuration. Local Terraform uses the normal AWS credential chain (such as an AWS profile or SSO); GitHub Actions should use OIDC rather than stored AWS access keys.
+- Removed hard-coded AWS access keys from the provider configuration.
 - Commented out the EC2 IAM role, instance profile, and policy because the app currently makes no AWS API calls. The commented DynamoDB policy is illustrative only and contains a placeholder table ARN; it is not deployed.
 - Added a second public subnet and route-table association, and configured the ALB and Auto Scaling Group to use both Availability Zones.
 - Matched the ALB target-group health check to the app's `/health` route.
