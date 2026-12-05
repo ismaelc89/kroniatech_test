@@ -65,20 +65,38 @@ jobs:
         with:
           terraform_version: 1.10.0
 
-      - name: Initialize Terraform without a backend
-        run: terraform init -backend=false -input=false -lockfile=readonly
-
-      - name: Disable AWS API checks for the stateless preview
+      - name: Prepare a backend-free plan workspace
         run: |
-          cat > ci_plan_override_override.tf <<'EOF'
+          mkdir ci-plan
+          cp ./*.tf ci-plan/
+          cp .terraform.lock.hcl ci-plan/
+          cp -R app ci-plan/
+          cat > ci-plan/provider.tf <<'EOF'
+          terraform {
+            required_version = ">= 1.10.0"
+
+            required_providers {
+              aws = {
+                source  = "hashicorp/aws"
+                version = "~> 5.0"
+              }
+            }
+          }
+
           provider "aws" {
+            region                      = "us-east-1"
             skip_credentials_validation = true
             skip_requesting_account_id  = true
             skip_metadata_api_check     = true
           }
           EOF
 
+      - name: Initialize Terraform without a backend
+        working-directory: ci-plan
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
       - name: Generate stateless plan preview
+        working-directory: ci-plan
         env:
           AWS_ACCESS_KEY_ID: ci-placeholder
           AWS_SECRET_ACCESS_KEY: ci-placeholder
@@ -95,9 +113,9 @@ jobs:
             -lock=false \
             -refresh=false \
             -var="certificate_arn=${certificate_arn}" \
-            > plan.txt 2>&1
+            > ../plan.txt 2>&1
           plan_status=$?
-          printf '%s\n' "$plan_status" > plan-exit-code.txt
+          printf '%s\n' "$plan_status" > ../plan-exit-code.txt
           exit "$plan_status"
 
       - name: Upload plan output
