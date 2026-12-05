@@ -13,7 +13,7 @@ Terraform configuration for a small FastAPI application behind an AWS Applicatio
 
 ## Changes made during the security review
 
-- Removed hard-coded AWS access keys from the provider configuration. Local Terraform uses the normal AWS credential chain (such as an AWS profile or SSO); GitHub Actions should use OIDC rather than stored AWS access keys.
+- Removed hard-coded AWS access keys from the provider configuration.
 - Commented out the EC2 IAM role, instance profile, and policy because the app currently makes no AWS API calls. The commented DynamoDB policy is illustrative only and contains a placeholder table ARN; it is not deployed.
 - Added a second public subnet and route-table association, and configured the ALB and Auto Scaling Group to use both Availability Zones.
 - Matched the ALB target-group health check to the app's `/health` route.
@@ -37,7 +37,7 @@ Terraform configuration for a small FastAPI application behind an AWS Applicatio
 
 Terraform uses the S3 backend configured in `provider.tf`, with state stored under `kroniatech/terraform.tfstate`. The bucket has versioning and SSE-S3 encryption enabled, and Terraform's native S3 lock file is enabled. Terraform 1.10 or later is required for this locking option. Keep the bucket private; state can contain sensitive infrastructure details.
 
-The PR workflow runs a backend-disabled, refresh-disabled plan preview without AWS credentials. This avoids giving untrusted PR code access to AWS or the state file, but the preview does not reflect deployed resources or drift. The current workflow is CI-only; it does not apply Terraform or authenticate to AWS.
+The PR workflow creates a temporary copy of the Terraform files without the S3 backend block, then runs a backend-disabled, refresh-disabled plan preview without AWS credentials. This avoids giving untrusted PR code access to AWS or the state file, but the preview does not reflect deployed resources or drift. The current workflow is CI-only; it does not apply Terraform or authenticate to AWS.
 
 If a local `terraform.tfstate` already exists, migrate it to the S3 backend before running an apply; do not initialize against an empty remote state and assume it contains existing resources.
 
